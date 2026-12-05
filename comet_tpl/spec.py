@@ -26,8 +26,23 @@ IMAGE_HOST = "https://image.comet-talk.ai/"
 AUDIO_HOST = "https://audio.comet-talk.ai/"
 LIMITS = dict(title=20, description=2500, prompt=1000, var_name=10, globals=20, systems=200,
               sprites=200, triggers=200, storage=1000, file_bytes=5 * 1024 * 1024,
-              blocks=500)  # blocks per script: site `$y`, server 400 past it (measured 2026-12-05)
+              blocks=500,  # blocks per script: site `$y`, server 400 past it (measured 2026-12-05)
+              json_values=199_998)  # whole request body; 199,998 taken, 200,003 refused (measured 2026-12-06)
 _BLOCK_TYPE = re.compile(r"^[A-Z][A-Z_]*$")
+
+
+def count_json_values(o) -> int:
+    """JSON values in a request body, objects and arrays included. The server caps the body near 200,000 of them;
+    bytes are not the limit (a 6.4 MB padded body was taken while a 4.5 MB many-block body was refused)."""
+    n, stack = 0, [o]
+    while stack:
+        x = stack.pop()
+        n += 1
+        if isinstance(x, dict):
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+    return n
 
 
 def count_blocks(*roots) -> int:
@@ -467,6 +482,12 @@ def build_payload(spec: dict, resolve: Resolver | None = None, base_dir: str = "
             "triggers": triggers,
         },
     }
+    n = count_json_values(payload)
+    if n > LIMITS["json_values"]:
+        rep.err("template", f"요청 본문의 JSON 값 {n:,}개 > {LIMITS['json_values']:,}(서버: '요청 본문이 너무 큽니다'). "
+                            "바이트가 아니라 값 개수가 한도입니다. 블록(특히 큰 판정표)을 줄이거나 템플릿을 나누세요")
+    elif n > LIMITS["json_values"] * 0.9:
+        rep.warn("template", f"요청 본문의 JSON 값 {n:,}개, 서버 한도 {LIMITS['json_values']:,}의 90%를 넘었습니다")
     return payload, rep
 
 

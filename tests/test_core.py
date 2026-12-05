@@ -89,6 +89,15 @@ def test_block_limit_counts_value_nodes_like_the_server():
     assert any("블록 502개 > 500" in e for e in S.build_payload(at(251))[1].errors)
 
 
+def test_body_size_is_counted_in_json_values_not_bytes():
+    # fails if only blocks per script are checked: 140 legal 498-block scripts still overflow the body (server: 200,003 refused)
+    many = lambda k: _spec(triggers=[{"on": "load", "do": "\n".join(["$열림 = 1"] * 249)} for _ in range(k)])
+    p, rep = S.build_payload(many(120))
+    assert S.count_json_values(p) < 199_998 and not any("JSON 값" in e for e in rep.errors)
+    assert any("JSON 값 210,056개 > 199,998" in e for e in S.build_payload(many(140))[1].errors)
+    assert S.count_json_values({"a": [1, {"b": None}]}) == 5     # objects and arrays count themselves
+
+
 def test_counter_on_an_empty_system_var_is_flagged_until_seeded():
     # fails if `$n = $n + 1` on a never-set var passes silently: "" + 1 stays "" on the site, so the counter never moves
     step = [{"type": "image", "src": "https://image.comet-talk.ai/b", "action": "$열림 = $열림 + 1"}]
