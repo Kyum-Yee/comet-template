@@ -80,6 +80,24 @@ def test_spec_catches_what_the_server_rejects_or_silently_rewrites():
         assert any(needle in e for e in rep.errors), (needle, rep.errors)
 
 
+def test_block_limit_counts_value_nodes_like_the_server():
+    # fails if only statements are counted: the server took 250 statements = 500 nodes and refused 501 nodes
+    node, ret = dsl.compile_value('$대사 .. "!"')
+    assert S.count_blocks(node, ret) == 3                       # JOIN + VAR + CONST, return expression included
+    at = lambda n: _spec(triggers=[{"on": "load", "do": "\n".join(["$열림 = 1"] * n)}])
+    assert not any("블록" in e for e in S.build_payload(at(250))[1].errors)
+    assert any("블록 502개 > 500" in e for e in S.build_payload(at(251))[1].errors)
+
+
+def test_counter_on_an_empty_system_var_is_flagged_until_seeded():
+    # fails if `$n = $n + 1` on a never-set var passes silently: "" + 1 stays "" on the site, so the counter never moves
+    step = [{"type": "image", "src": "https://image.comet-talk.ai/b", "action": "$열림 = $열림 + 1"}]
+    warns = S.build_payload(_spec(layers=step))[1].warnings
+    assert any("빈 값 + 1" in w for w in warns), warns
+    seeded = S.build_payload(_spec(layers=step, triggers=[{"on": "load", "do": "$열림 = 0"}]))[1].warnings
+    assert not any("빈 값 + 1" in w for w in seeded), seeded
+
+
 def test_js_value_semantics():
     # fails if '+' concatenates strings onto numbers (the site returns the left number) or DIV skips its 2-decimal rounding
     assert render.calc("ADD", 1, "a") == 1

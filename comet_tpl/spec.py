@@ -25,7 +25,25 @@ MODE_TO_KIND = {"default": "global", "none": "system"}
 IMAGE_HOST = "https://image.comet-talk.ai/"
 AUDIO_HOST = "https://audio.comet-talk.ai/"
 LIMITS = dict(title=20, description=2500, prompt=1000, var_name=10, globals=20, systems=200,
-              sprites=200, triggers=200, storage=1000, file_bytes=5 * 1024 * 1024)
+              sprites=200, triggers=200, storage=1000, file_bytes=5 * 1024 * 1024,
+              blocks=500)  # blocks per script: site `$y`, server 400 past it (measured 2026-12-05)
+_BLOCK_TYPE = re.compile(r"^[A-Z][A-Z_]*$")
+
+
+def count_blocks(*roots) -> int:
+    """Blocks in one script as the site counts them (`Oy`/`w4e`): every object whose `type` is an
+    upper-case name other than NULL, statements and value nodes alike, the return expression included."""
+    n, stack = 0, list(roots)
+    while stack:
+        o = stack.pop()
+        if isinstance(o, list):
+            stack.extend(o)
+        elif isinstance(o, dict):
+            t = o.get("type")
+            if isinstance(t, str) and t != "NULL" and _BLOCK_TYPE.match(t):
+                n += 1
+            stack.extend(v for v in o.values() if isinstance(v, (dict, list)))
+    return n
 ENUMS = {
     "textAlign": ["left", "center", "right"],
     "easing": ["none", "typing", "fade"],
@@ -144,6 +162,8 @@ class ScriptChecker:
         self.read_vars: set[str] = set()
         self.next_used = False
         self.prev_used = False
+        self.counters: dict[str, str] = {}   # system var → where it is stepped as `$x = $x ± …`
+        self.seeded: set[str] = set()        # system vars a load trigger assigns
 
     def compile(self, src, context: str, where: str):
         try:
@@ -162,6 +182,10 @@ class ScriptChecker:
         return node, ret
 
     def check(self, node: dict, ret: dict | None, where: str):
+        n = count_blocks(node, ret)
+        if n > LIMITS["blocks"]:
+            self.rep.err(where, f"블록 {n}개 > {LIMITS['blocks']}(서버: '스크립트 하나에 블록은 최대 500개까지'). "
+                                "스크립트를 레이어·트리거 여럿으로 나누세요")
         assigned_locals = set()
         for st in dsl.iter_stmts(node):
             t = st["type"]
@@ -171,6 +195,11 @@ class ScriptChecker:
                     self.rep.err(where, f"없는 변수 ${st['varName']}에 대입")
                 elif mode != "none":
                     self.rep.err(where, f"${st['varName']}는 {MODE_TO_KIND.get(mode, '유저 입력')} 변수라 스크립트로 바꿀 수 없습니다(시스템 변수만 가능)")
+                else:
+                    val = st.get("value") or {}
+                    if val.get("type") == "CALC" and val.get("op") in ("ADD", "SUB") and \
+                            {"type": "VAR", "varName": st["varName"]} in (val.get("left"), val.get("right")):
+                        self.counters.setdefault(st["varName"], where)
             elif t == "SET_LOCAL":
                 assigned_locals.add(st["localVarName"])
             elif t == "GO_NEXT":
@@ -402,6 +431,8 @@ def build_payload(spec: dict, resolve: Resolver | None = None, base_dir: str = "
             rep.err(where, "on은 'load' 또는 'key:<KeyboardEvent.code>'")
             continue
         node, _ = checker.compile(tr.get("do"), "action", f"{where}.do")
+        if cond["type"] == "ONMOUNTED":
+            checker.seeded |= {st["varName"] for st in dsl.iter_stmts(node) if st["type"] == "SET_GLOBAL"}
         triggers.append({"triggerCond": cond, "node": node, "dummies": []})
 
     # whole-template sanity
@@ -416,6 +447,10 @@ def build_payload(spec: dict, resolve: Resolver | None = None, base_dir: str = "
     for v in variables:
         if v["mode"] == "none" and v["varName"] not in checker.read_vars:
             rep.warn("variables", f"시스템 변수 ${v['varName']}를 읽는 스크립트가 없습니다")
+    for name, where in checker.counters.items():
+        if name not in checker.seeded:
+            rep.warn(where, f"${name}을 스스로에 더해 늘리는데 load 트리거가 값을 넣지 않습니다. 빈 값 + 1은 빈 값이라"
+                            " 영원히 늘지 않습니다(실측). load 트리거나 시네마챗 시작 세션 기본값으로 0을 넣어 두세요")
 
     payload = {
         "thumbnail": thumbnail,

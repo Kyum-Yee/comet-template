@@ -343,6 +343,8 @@ def build_cinema(spec: dict, session_template: dict | None, resolve=None, base_d
             rep.err(where, "이미지 이름 1~15자")
         if not isinstance(desc, str) or js_len(desc) > 30:
             rep.err(where, "설명 30자 이하")
+        elif not desc.strip():
+            rep.err(where, "설명이 비었습니다(서버: '이미지 설명을 입력해주세요.'). {\"src\": …, \"desc\": \"30자 이하\"}로")
         names.append(name)
         urls.append(_media(src, "image", where, rep, resolve, base_dir) if src else "")
         descs.append(desc if isinstance(desc, str) else "")
@@ -396,7 +398,8 @@ def build_cinema(spec: dict, session_template: dict | None, resolve=None, base_d
                 if v is None:
                     rep.err(f"{where}.logs[{j}]", f"템플릿에 없는 변수 '{lg['varName']}'")
                 elif v["mode"] == "none":
-                    rep.warn(f"{where}.logs[{j}]", f"'{lg['varName']}'은 시스템 변수입니다(AI 로그가 아니라 스크립트가 바꾸는 값)")
+                    rep.err(f"{where}.logs[{j}]", f"'{lg['varName']}'은 시스템 변수라 인트로 로그에 쓸 수 없습니다"
+                                                  "(서버: '사용 불가능한 변수가 사용되었습니다.'). 처음 값은 defaults에")
             for var, val in list(defaults.items()) + [(x["varName"], x["value"]) for x in logs]:
                 if var in frames and val and not _is_url(val) and val not in names:
                     rep.warn(where, f"'{var}' 값 '{val}'은 등록된 이미지 이름이 아닙니다(프레임이 빈 화면이 됨)")

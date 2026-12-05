@@ -51,6 +51,16 @@ def test_cinema_defaults_follow_template_order_and_catch_wrong_names():
     assert "rawCharacter.tags" not in json.dumps(p) and "tags" not in p["rawCharacter"]
 
 
+def test_cinema_refuses_what_the_server_refuses():
+    # fails if an image without a description or an intro log on a system var passes: the server 400s both (2026-12-06)
+    imgs = {"도서관_밤": "img/library-night.png"}
+    rep = W.build_cinema(_cinema(images=imgs), ST, None, os.path.join(EX, "cinema-basic"))[1]
+    assert any("설명이 비었습니다" in e for e in rep.errors), rep.errors
+    ss = [{"sessionTitle": "s", "initDesc": "", "defaults": {}, "logs": [["창열림", "true"]]}]
+    rep = W.build_cinema(_cinema(startSessions=ss), ST, None, os.path.join(EX, "cinema-basic"))[1]
+    assert any("인트로 로그에 쓸 수 없습니다" in e for e in rep.errors), rep.errors
+
+
 def test_novel_image_macros_come_first_in_stored_form():
     # fails if image macros land after a cleanup macro that deletes unknown {{img::…}} codes, or miss prefix/suffix
     base = os.path.join(EX, "novel-basic")
